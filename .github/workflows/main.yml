@@ -1,0 +1,88 @@
+name: Upscale Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_id:
+        description: "Google Drive File ID (from the share link)"
+        required: true
+      width:
+        description: "Target width in pixels"
+        required: false
+        default: "5400"
+      height:
+        description: "Target height in pixels"
+        required: false
+        default: "7200"
+
+jobs:
+  upscale:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install Pillow gdown
+
+      - name: Download image from Google Drive
+        run: |
+          gdown "https://drive.google.com/uc?id=${{ github.event.inputs.file_id }}" -O input_image
+
+          # Detect extension from downloaded file
+          MIME=$(file --mime-type -b input_image)
+          case "$MIME" in
+            image/jpeg) EXT="jpg" ;;
+            image/png)  EXT="png" ;;
+            image/webp) EXT="webp" ;;
+            image/tiff) EXT="tiff" ;;
+            *)          EXT="jpg" ;;
+          esac
+
+          mv input_image "input.$EXT"
+          echo "INPUT_FILE=input.$EXT" >> $GITHUB_ENV
+          echo "EXT=$EXT" >> $GITHUB_ENV
+
+      - name: Upscale image
+        run: |
+          python - <<EOF
+          import os
+          from PIL import Image
+
+          input_path = os.environ["INPUT_FILE"]
+          ext = os.environ["EXT"]
+          width = int(os.environ.get("TARGET_WIDTH", "${{ github.event.inputs.width }}"))
+          height = int(os.environ.get("TARGET_HEIGHT", "${{ github.event.inputs.height }}"))
+
+          img = Image.open(input_path)
+          print(f"Original size: {img.size}")
+
+          upscaled = img.resize((width, height), Image.LANCZOS)
+          output_path = f"upscaled_{width}x{height}.{ext}"
+          
+          if ext in ("jpg", "jpeg"):
+              upscaled.save(output_path, quality=97, subsampling=0)
+          else:
+              upscaled.save(output_path)
+
+          print(f"Saved: {output_path}")
+          EOF
+
+      - name: Zip the upscaled image
+        run: |
+          ZIP_NAME="upscaled_${{ github.event.inputs.width }}x${{ github.event.inputs.height }}.zip"
+          zip "$ZIP_NAME" upscaled_*.* 
+          echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
+
+      - name: Upload zip as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: upscaled-image
+          path: ${{ env.ZIP_NAME }}
+          retention-days: 3
